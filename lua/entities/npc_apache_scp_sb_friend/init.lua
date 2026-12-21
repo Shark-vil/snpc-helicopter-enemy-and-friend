@@ -39,19 +39,30 @@ ENT.maxDistance = 1000
 ENT.minDistance = 300
 ENT.FindEnemyRadius = 7000
 
+local function NeutralToActor(heli, actor)
+	local npc = actor:GetNPC()
+	if IsValid(npc) then heli:AddEntityRelationship(npc, D_NU, 100) end
+end
+
 function ENT:Initialize()
 	self:SetModel('models/usmcapachelicopter.mdl')
 	self:PhysicsInit(SOLID_VPHYSICS)
 	self:SetMoveType(MOVETYPE_VPHYSICS)
 	self:SetSolid(SOLID_VPHYSICS)
 	self:CapabilitiesAdd(CAP_MOVE_FLY)
+
+	-- Background Citizens reads native NPC relationships when it checks for wanted targets.
+	if bgNPC and bgNPC.actors then
+		hook.Add('BGN_InitActor', self, NeutralToActor)
+		for _, actor in ipairs(bgNPC.actors) do NeutralToActor(self, actor) end
+	end
+
 	self:SetPos(self:GetPos() + Vector(0, 0, 150))
 	self.StartHealth = self.StartHealth / 2
 	self:SetMaxHealth(self.StartHealth)
 	self:SetHealth(self.StartHealth)
 	self.Enemy = NULL
-	self.LoopSound = CreateSound(self, Sound('npc/attack_helicopter/aheli_rotor_loop1.wav'))
-	self.LoopSound:PlayEx(1, 100)
+	self:StartRotorLoop()
 	self.warningSound = CreateSound(self, Sound('apache/lowhealth.mp3'))
 	self.pequod_pequod_down_1 = CreateSound(self, Sound('pequod_pequod_down_1'))
 	self.pequod_pequod_down_2 = CreateSound(self, Sound('pequod_pequod_down_2'))
@@ -70,7 +81,7 @@ function ENT:Initialize()
 end
 
 function ENT:OnTakeDamage(dmg)
-	if self.dead then return end
+	if self.dead or self.PequodDown then return end
 	if dmg:IsBulletDamage() then
 		local class = dmg:GetAttacker():GetClass()
 		if class ~= 'npc_apache_scp_sb' and class ~= 'npc_apache_scp_sb_friend' and class ~= 'npc_combinegunship' and class ~= 'npc_helicopter' and class ~= 'npc_strider' then
@@ -79,11 +90,6 @@ function ENT:OnTakeDamage(dmg)
 		self:SetHealth(self:Health() - dmg:GetDamage() / 4)
 	else
 		self:SetHealth(self:Health() - dmg:GetDamage())
-	end
-
-	if self.PequodDown then
-		self:BreakableCopter()
-		return
 	end
 
 	if self:CanTarget(dmg:GetAttacker()) and math.random(0, 100) <= 90 and (dmg:IsExplosionDamage() or dmg:GetDamageType() == DMG_BURN) then
@@ -210,6 +216,7 @@ end
 
 function ENT:Think()
 	if self.dead then return end
+	if self:GetSolid() == SOLID_BBOX then self:SetSolid(SOLID_VPHYSICS) end
 	if self:Health() > 0 and (not aiDisabled or aiDisabled:GetFloat() == 0) then
 		if self.ConstOnly then
 			self:FindEnemyDan()
@@ -442,9 +449,6 @@ function ENT:SelectSchedule()
 end
 
 function ENT:KilledDan()
-	local isBreak = false
-	local velocityZAdd = -30
-	local velocityAngleZAdd = 80
 	self.cooldown = true
 	self.cooldownCheck = true
 	self.PequodDown = true
@@ -462,40 +466,9 @@ function ENT:KilledDan()
 		self.pequod_pequod_down_2:PlayEx(1, 100)
 	end
 
-	local timerName = tostring(self:EntIndex()) .. '_copter_break_' .. tostring(CurTime())
-	timer.Create(timerName, 0.1, 0, function()
-		if self:IsValid() then
-			local phy = self:GetPhysicsObject()
-			phy:AddAngleVelocity(Vector(0, 0, velocityAngleZAdd))
-			velocityAngleZAdd = velocityAngleZAdd + 1
-			phy:SetVelocity(Vector(0, 0, velocityZAdd))
-			velocityZAdd = velocityZAdd - math.random(3, 10)
-			local tr = util.TraceLine({
-				start = self:GetPos() + Vector(0, 0, -100),
-				endpos = self:GetPos() + Vector(0, 0, -160),
-			})
-
-			if tr.Entity ~= NULL then isBreak = true end
-			if isBreak then
-				timer.Remove(timerName)
-				self:BreakableCopter()
-			end
-		elseif self.dead then
-			timer.Remove(timerName)
-			return
-		end
-	end)
-
 	self.pequod_down_sound:Play()
 	self.pequod_down_sound:PlayEx(0.5, 100)
-	-- timer.Simple(6, function()
-	-- 	if self.dead then return end
-	-- 	if (IsValid(self)) then
-	-- 		self.pequod_down_sound:Play()
-	-- 		-- timer.Remove(timerName)
-	-- 		-- self:BreakableCopter()
-	-- 	end
-	-- end)
+	self:StartCrashDescent(1)
 end
 
 function ENT:StopSounds()

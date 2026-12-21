@@ -57,10 +57,9 @@ function ENT:Initialize()
 	self:SetMaxHealth(self.StartHealth)
 	self:SetHealth(self.StartHealth)
 	self.Enemy = NULL
-	self.LoopSound = CreateSound(self, Sound('npc/attack_helicopter/aheli_rotor_loop1.wav'))
+	self:StartRotorLoop()
 	self.warningSound = CreateSound(self, Sound('apache/lowhealth.mp3'))
 	self.pequod_down_sound = CreateSound(self, Sound('pequod_down_sound'))
-	self.LoopSound:PlayEx(500, 100)
 	self.DestAlt = self:GetPos().z + 500
 	local phys = self:GetPhysicsObject()
 	if phys:IsValid() then
@@ -70,7 +69,7 @@ function ENT:Initialize()
 end
 
 function ENT:OnTakeDamage(dmg)
-	if self.dead then return end
+	if self.dead or self.PequodDown then return end
 	local attacker = dmg:GetAttacker()
 	if dmg:IsBulletDamage() then
 		local class = attacker:GetClass()
@@ -80,11 +79,6 @@ function ENT:OnTakeDamage(dmg)
 		self:SetHealth(self:Health() - dmg:GetDamage() / 4)
 	else
 		self:SetHealth(self:Health() - dmg:GetDamage())
-	end
-
-	if self.PequodDown then
-		self:BreakableCopter()
-		return
 	end
 
 	if self:CanTarget(attacker) and math.random(0, 100) <= 90 and (dmg:IsExplosionDamage() or dmg:GetDamageType() == DMG_BURN) then
@@ -190,8 +184,7 @@ end
 
 function ENT:Think()
 	if self.dead then return end
-	-- Legacy Background Citizens can switch the actor to an NPC bounding box after spawn.
-	if self.ConstOnly and self:GetSolid() == SOLID_BBOX then self:SetSolid(SOLID_VPHYSICS) end
+	if self:GetSolid() == SOLID_BBOX then self:SetSolid(SOLID_VPHYSICS) end
 	if self:Health() > 0 and (not aiDisabled or aiDisabled:GetFloat() == 0) then
 		if self.ConstOnly then
 			self:FindEnemyDan()
@@ -447,9 +440,6 @@ end
 
 function ENT:KilledDan(attacker)
 	hook.Run('OnNPCKilled', self, attacker, attacker)
-	local isBreak = false
-	local velocityZAdd = -30
-	local velocityAngleZAdd = 80
 	self.cooldown = true
 	self.cooldownCheck = true
 	self.PequodDown = true
@@ -459,40 +449,9 @@ function ENT:KilledDan(attacker)
 		return
 	end
 
-	local timerName = tostring(self:EntIndex()) .. '_copter_break_' .. tostring(CurTime())
-	timer.Create(timerName, 0.1, 0, function()
-		if self:IsValid() then
-			local phy = self:GetPhysicsObject()
-			phy:AddAngleVelocity(Vector(0, 0, velocityAngleZAdd))
-			velocityAngleZAdd = velocityAngleZAdd + 0.5
-			phy:SetVelocity(Vector(0, 0, velocityZAdd))
-			velocityZAdd = velocityZAdd - math.random(3, 10)
-			local tr = util.TraceLine({
-				start = self:GetPos() + Vector(0, 0, -100),
-				endpos = self:GetPos() + Vector(0, 0, -160),
-			})
-
-			if tr.Entity ~= NULL then isBreak = true end
-			if isBreak then
-				timer.Remove(timerName)
-				self:BreakableCopter()
-			end
-		elseif self.dead then
-			timer.Remove(timerName)
-			return
-		end
-	end)
-
 	self.pequod_down_sound:Play()
 	self.pequod_down_sound:PlayEx(0.5, 100)
-	-- timer.Simple(6, function()
-	-- 	if self.dead then return end
-	-- 	if (IsValid(self)) then
-	-- 		self:EmitSound('pequod_down_sound')
-	-- 		-- timer.Remove(timerName)
-	-- 		-- self:BreakableCopter()
-	-- 	end
-	-- end)
+	self:StartCrashDescent(0.5)
 end
 
 function ENT:StopSounds()

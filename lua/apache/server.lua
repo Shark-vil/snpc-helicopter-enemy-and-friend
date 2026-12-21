@@ -1,5 +1,11 @@
 local ignorePlayers = GetConVar('ai_ignoreplayers')
 
+function ENT:StartRotorLoop()
+	self.LoopSound = CreateSound(self, Sound('npc/attack_helicopter/aheli_rotor_loop1.wav'))
+	self.LoopSound:SetSoundLevel(85)
+	self.LoopSound:PlayEx(1, 100)
+end
+
 function ENT:CanTarget(ent)
 	if not IsValid(ent) or ent == self or not isfunction(ent.Health) or ent:Health() <= 0 then
 		return false
@@ -26,20 +32,24 @@ function ENT:CanTarget(ent)
 		return not actor or (not actor:HasTeam(ent) and actor:HasEnemy(ent))
 	end
 
-	if class == 'npc_apache_scp_sb' or class == 'npc_apache_scp_sb_friend' then return true end
-
 	if ent:IsPlayer() then return true end
 
 	local actor = ent.GetActor and ent:GetActor()
 	if actor then
-		if actor:HasEnemy(self) then return true end
+		if not self.Friendly then return actor:HasEnemy(self) end
+	elseif class == 'npc_apache_scp_sb' or class == 'npc_apache_scp_sb_friend' then
+		return true
 	elseif ent:IsNPC() and ent:Disposition(self) == D_HT then
 		return true
 	end
 
 	if not self.Friendly then return false end
 	local function HostileTo(ply)
-		if actor then return actor:HasEnemy(ply) end
+		if actor then
+			if not actor:HasEnemy(ply) then return false end
+			local body = actor.GetBody and actor:GetBody()
+			return not body or (body:GetEnemy() == ply and body:GetDisposition(ply) == D_HT)
+		end
 		return ent:IsNPC() and ent:Disposition(ply) == D_HT
 	end
 
@@ -109,6 +119,39 @@ function ENT:Touch(ent)
 	end
 
 	if self.State == 0 then ent:TakeDamage(100, self) end
+end
+
+function ENT:StartCrashDescent(spinIncrease)
+	local phys = self:GetPhysicsObject()
+	if not IsValid(phys) then
+		self:BreakableCopter()
+		return
+	end
+
+	phys:SetAngles(Angle(35, phys:GetAngles().y, 0))
+	local hit = false
+	self:AddCallback('PhysicsCollide', function()
+		hit = true
+	end)
+
+	local fallSpeed, spin = -30, 80
+	local timerName = 'ApacheCrashDescent' .. self:EntIndex()
+	timer.Create(timerName, 0.1, 0, function()
+		if not IsValid(self) or self.dead then
+			timer.Remove(timerName)
+			return
+		end
+		if hit or not IsValid(phys) then
+			timer.Remove(timerName)
+			self:BreakableCopter()
+			return
+		end
+
+		phys:SetAngleVelocity(phys:WorldToLocalVector(Vector(0, 0, spin)))
+		phys:SetVelocity(Vector(0, 0, fallSpeed))
+		spin = spin + spinIncrease
+		fallSpeed = fallSpeed - math.random(3, 10)
+	end)
 end
 
 function ENT:GetAngleDiff(angle1, angle2)
