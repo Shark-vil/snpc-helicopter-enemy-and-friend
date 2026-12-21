@@ -128,13 +128,17 @@ function ENT:StartCrashDescent(spinIncrease)
 		return
 	end
 
-	phys:SetAngles(Angle(35, phys:GetAngles().y, 0))
 	local hit = false
 	self:AddCallback('PhysicsCollide', function()
 		hit = true
 	end)
 
-	local fallSpeed, spin = -30, 80
+	local diveAngle = Angle(55, phys:GetAngles().y, 0)
+	local diveSpeed = math.max(300, phys:GetVelocity():Length())
+	phys:SetAngles(diveAngle)
+	phys:EnableGravity(true)
+	phys:SetVelocity(diveAngle:Forward() * diveSpeed)
+	local spin = 80
 	local timerName = 'ApacheCrashDescent' .. self:EntIndex()
 	timer.Create(timerName, 0.1, 0, function()
 		if not IsValid(self) or self.dead then
@@ -147,10 +151,8 @@ function ENT:StartCrashDescent(spinIncrease)
 			return
 		end
 
-		phys:SetAngleVelocity(phys:WorldToLocalVector(Vector(0, 0, spin)))
-		phys:SetVelocity(Vector(0, 0, fallSpeed))
+		phys:AddAngleVelocity(phys:WorldToLocalVector(Vector(0, 0, spin)))
 		spin = spin + spinIncrease
-		fallSpeed = fallSpeed - math.random(3, 10)
 	end)
 end
 
