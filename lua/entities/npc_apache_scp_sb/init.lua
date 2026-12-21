@@ -65,6 +65,7 @@ function ENT:Initialize()
 	if phys:IsValid() then
 		phys:Wake()
 		phys:EnableGravity(false)
+		hook.Add('Tick', self, self.CheckFlightClearance)
 	end
 end
 
@@ -81,9 +82,11 @@ function ENT:OnTakeDamage(dmg)
 		self:SetHealth(self:Health() - dmg:GetDamage())
 	end
 
-	if self:CanTarget(attacker) and math.random(0, 100) <= 90 and (dmg:IsExplosionDamage() or dmg:GetDamageType() == DMG_BURN) then
+	if attacker:GetClass() ~= self:GetClass() and math.random(0, 100) <= 90 and (dmg:IsExplosionDamage() or dmg:GetDamageType() == DMG_BURN) then
 		self.Alerted = true
-		self.Enemy = attacker
+		if not attacker:IsPlayer() or GetConVarNumber('ai_ignoreplayers') == 0 then
+			self.Enemy = attacker
+		end
 	end
 
 	if self:Health() <= self.StartHealth / 2 then
@@ -184,11 +187,12 @@ end
 
 function ENT:Think()
 	if self.dead then return end
-	if self:GetSolid() == SOLID_BBOX then self:SetSolid(SOLID_VPHYSICS) end
+	if self:GetSolid() == SOLID_BBOX then
+		self:SetSolid(SOLID_VPHYSICS)
+		self:SetCollisionBounds(self:GetModelBounds())
+	end
 	if self:Health() > 0 and (not aiDisabled or aiDisabled:GetFloat() == 0) then
-		if self.ConstOnly then
-			self:FindEnemyDan()
-		elseif not self:CanTarget(self.Enemy) then
+		if not IsValid(self.Enemy) or self.Enemy:Health() <= 0 or self.Enemy == self then
 			self.Enemy = NULL
 			self.Alerted = false
 		end
@@ -223,26 +227,7 @@ function ENT:Think()
 			phy:SetVelocity(velocity)
 		end
 
-		if self.Alerted and self.AlertedCurTime < CurTime() then
-			local tr = util.TraceLine({
-				start = self:GetPos() + Vector(0, 0, -100),
-				endpos = self.Enemy:GetPos() + Vector(0, 0, self.Enemy:OBBCenter().z),
-				filter = self
-			})
-
-			if tr.Entity == NULL then
-				self.Alerted = false
-			elseif tr.Entity == self.Enemy or (IsValid(tr.Entity) and tr.Entity:IsVehicle() and tr.Entity:GetDriver() == self.Enemy) then
-				self.AlertedCurTime = CurTime() + 5
-			elseif self.AlertedCurTimeEnd == -1 then
-				self.AlertedCurTimeEnd = CurTime() + 10
-			elseif self.AlertedCurTimeEnd < CurTime() then
-				self.AlertedCurTimeEnd = -1
-				self.Alerted = false
-			end
-		elseif not self.Alerted then
-			self:FindEnemyDan()
-		end
+		self:UpdateEnemy()
 
 		if self.Enemy ~= NULL then
 			local flightDirection = self.Enemy:GetPos() - self:GetPos() + Vector(0, 0, -80)
@@ -436,6 +421,10 @@ function ENT:SelectSchedule()
 			end
 		end
 	end
+end
+
+function ENT:IsActorHostile(actor)
+	return actor:HasEnemy(self)
 end
 
 function ENT:KilledDan(attacker)

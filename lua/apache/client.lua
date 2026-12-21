@@ -1,41 +1,138 @@
-local debugOverlay = CreateClientConVar('apache_debug_draw', '0', false, false, 'Draw debug traces for both Apache helicopters.', 0, 1)
-local forwardColor = Color(100, 255, 0)
-local rightColor = Color(255, 255, 0)
-local leftColor = Color(100, 255, 255)
-local shortTraceColor = Color(255, 255, 255)
-local verticalColor = Color(255, 50, 255)
-local clearColor = Color(0, 255, 0)
-local blockedColor = Color(255, 0, 0)
+local debugMode = false
+
+surface.CreateFont('FGHelicopterEnemy_Debug', {
+	font = 'Arial',
+	extended = false,
+	size = 500,
+	weight = 500,
+	blursize = 0,
+	scanlines = 0,
+	antialias = true,
+	underline = false,
+	italic = false,
+	strikeout = false,
+	symbol = false,
+	rotary = false,
+	shadow = false,
+	additive = false,
+	outline = false,
+})
 
 function ENT:Draw()
 	self:DrawModel()
-	if not debugOverlay:GetBool() then return end
 
-	local origin = self:GetPos()
-	local angles = self:GetAngles()
-	local forward = angles:Forward()
-	local right = angles:Right()
-	local longTraceOrigin = origin - Vector(0, 0, 100)
-	local nose = longTraceOrigin + forward * 150
-	local forwardEnd = origin + forward * 550 + Vector(0, 0, 30)
+	if debugMode then
+		local vec = Vector(1469.983887, -2788.099121, 243.759674)
+		render.SetColorMaterial()
+		render.DrawSphere(vec, 100, 10, 10, Color(255, 255, 255, 100))
+		local Ang = LocalPlayer():GetAngles()
+		Ang:RotateAroundAxis(Ang:Up(), -90)
+		Ang:RotateAroundAxis(Ang:Right(), 0)
+		Ang:RotateAroundAxis(Ang:Forward(), 90)
+		cam.Start3D2D(vec, Ang, 0.15)
+		draw.SimpleTextOutlined(
+			'Control or Target point',
+			'FGHelicopterEnemy_Debug',
+			0,
+			0,
+			Color(255, 255, 255, 255),
+			1,
+			0,
+			2,
+			Color(0, 0, 0)
+		)
+		cam.End3D2D()
 
-	render.DrawLine(nose, forwardEnd, forwardColor, true)
-	render.DrawLine(longTraceOrigin + right * 150, longTraceOrigin + right * 1000, rightColor, true)
-	render.DrawLine(longTraceOrigin - right * 150, longTraceOrigin - right * 1000, leftColor, true)
-	render.DrawLine(longTraceOrigin + right * 150, longTraceOrigin + right * 350, shortTraceColor, true)
-	render.DrawLine(longTraceOrigin - right * 150, longTraceOrigin - right * 350, shortTraceColor, true)
-	render.DrawLine(origin + Vector(0, 0, 200), origin + Vector(0, 0, 500), verticalColor, true)
-	render.DrawLine(longTraceOrigin, origin - Vector(0, 0, 700), verticalColor, true)
+		local forward1 = self:GetAngles():Forward() * 150
+		local forward2 = self:GetAngles():Forward() * 550
+		local startpos = self:GetPos() + forward1 - Vector(0, 0, 100)
+		local endpos = self:GetPos() + forward2 - Vector(0, 0, -30)
 
-	local observer = LocalPlayer()
-	if not IsValid(observer) then return end
+		render.DrawLine(startpos, endpos, Color(100, 255, 0), true)
 
-	local observerCenter = observer:WorldSpaceCenter()
-	local trace = util.TraceLine({
-		start = longTraceOrigin,
-		endpos = observerCenter,
-		filter = self,
-	})
-	local visible = not trace.Hit or trace.Entity == observer
-	render.DrawLine(longTraceOrigin, observerCenter, visible and clearColor or blockedColor, false)
+		render.SetColorMaterial()
+		render.DrawSphere(endpos, 100, 10, 10, Color(255, 255, 255))
+
+		local right_right_1 = self:GetAngles():Right() * 150
+		local right_right_2 = self:GetAngles():Right() * 1000
+		startpos = self:GetPos() + right_right_1 - Vector(0, 0, 100)
+		endpos = self:GetPos() + right_right_2 - Vector(0, 0, 100)
+		render.DrawLine(startpos, endpos, Color(255, 255, 0), true)
+
+		local right_left_1 = self:GetAngles():Right() * -150
+		local right_left_2 = self:GetAngles():Right() * -1000
+		startpos = self:GetPos() + right_left_1 - Vector(0, 0, 100)
+		endpos = self:GetPos() + right_left_2 - Vector(0, 0, 100)
+		render.DrawLine(startpos, endpos, Color(100, 255, 255), true)
+
+		local right_right_1 = self:GetAngles():Right() * 150
+		local right_right_2 = self:GetAngles():Right() * 350
+		startpos = self:GetPos() + right_right_1 - Vector(0, 0, 130)
+		endpos = self:GetPos() + right_right_2 - Vector(0, 0, 130)
+		render.DrawLine(startpos, endpos, Color(255, 255, 255), true)
+
+		local right_left_1 = self:GetAngles():Right() * -150
+		local right_left_2 = self:GetAngles():Right() * -350
+		startpos = self:GetPos() + right_left_1 - Vector(0, 0, 130)
+		endpos = self:GetPos() + right_left_2 - Vector(0, 0, 130)
+		render.DrawLine(startpos, endpos, Color(255, 255, 255), true)
+
+		local tr = util.TraceLine({
+			start = self:GetPos() + Vector(0, 0, 100),
+			endpos = LocalPlayer():GetPos() + Vector(0, 0, 10),
+			filter = function(ent)
+				if IsValid(ent) and ent:IsPlayer() and ent:Alive() then
+					return true
+				end
+			end,
+		})
+
+		render.DrawLine(self:GetPos() + Vector(0, 0, 200), self:GetPos() + Vector(0, 0, 500), Color(255, 50, 255), true)
+
+		if tr.Entity == NULL or tr.Entity:IsWorld() then
+			render.DrawLine(
+				self:GetPos() + Vector(0, 0, -100),
+				LocalPlayer():GetPos() + Vector(0, 0, -5),
+				Color(255, 0, 0),
+				true
+			)
+		else
+			render.DrawLine(
+				self:GetPos() + Vector(0, 0, -100),
+				LocalPlayer():GetPos() + Vector(0, 0, -5),
+				Color(100, 0, 30),
+				true
+			)
+		end
+
+		render.DrawLine(
+			self:GetPos() + Vector(0, 10, -100),
+			self:GetPos() + Vector(0, 10, -300),
+			Color(255, 0, 255),
+			true
+		)
+
+		if IsValid(self) then
+			local Ang = LocalPlayer():GetAngles()
+
+			Ang:RotateAroundAxis(Ang:Up(), -90)
+			Ang:RotateAroundAxis(Ang:Right(), 0)
+			Ang:RotateAroundAxis(Ang:Forward(), 90)
+
+			cam.Start3D2D(self:GetPos() + Vector(0, 0, -150), Ang, 0.15)
+			local text = tostring(tr.Entity)
+			draw.SimpleTextOutlined(
+				text,
+				'FGHelicopterEnemy_Debug',
+				0,
+				0,
+				Color(255, 255, 255, 255),
+				1,
+				0,
+				2,
+				Color(0, 0, 0)
+			)
+			cam.End3D2D()
+		end
+	end
 end

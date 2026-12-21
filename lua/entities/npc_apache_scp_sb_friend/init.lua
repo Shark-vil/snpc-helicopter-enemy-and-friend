@@ -1,6 +1,5 @@
 AddCSLuaFile('cl_init.lua')
 AddCSLuaFile('shared.lua')
-AddCSLuaFile('apache/client.lua')
 include('shared.lua')
 include('apache/server.lua')
 
@@ -77,6 +76,7 @@ function ENT:Initialize()
 	if phys:IsValid() then
 		phys:Wake()
 		phys:EnableGravity(false)
+		hook.Add('Tick', self, self.CheckFlightClearance)
 	end
 end
 
@@ -92,9 +92,11 @@ function ENT:OnTakeDamage(dmg)
 		self:SetHealth(self:Health() - dmg:GetDamage())
 	end
 
-	if self:CanTarget(dmg:GetAttacker()) and math.random(0, 100) <= 90 and (dmg:IsExplosionDamage() or dmg:GetDamageType() == DMG_BURN) then
+	if dmg:GetAttacker():GetClass() ~= self:GetClass() and math.random(0, 100) <= 90 and (dmg:IsExplosionDamage() or dmg:GetDamageType() == DMG_BURN) then
 		self.Alerted = true
-		self.Enemy = dmg:GetAttacker()
+		if not dmg:GetAttacker():IsPlayer() then
+			self.Enemy = dmg:GetAttacker()
+		end
 	end
 
 	if self:Health() <= self.StartHealth / 2 then
@@ -216,11 +218,12 @@ end
 
 function ENT:Think()
 	if self.dead then return end
-	if self:GetSolid() == SOLID_BBOX then self:SetSolid(SOLID_VPHYSICS) end
+	if self:GetSolid() == SOLID_BBOX then
+		self:SetSolid(SOLID_VPHYSICS)
+		self:SetCollisionBounds(self:GetModelBounds())
+	end
 	if self:Health() > 0 and (not aiDisabled or aiDisabled:GetFloat() == 0) then
-		if self.ConstOnly then
-			self:FindEnemyDan()
-		elseif not self:CanTarget(self.Enemy) then
+		if not IsValid(self.Enemy) or self.Enemy:Health() <= 0 or self.Enemy == self then
 			self.Enemy = NULL
 			self.Alerted = false
 		end
@@ -255,26 +258,7 @@ function ENT:Think()
 			phy:SetVelocity(velocity)
 		end
 
-		if self.Alerted and self.AlertedCurTime < CurTime() then
-			local tr = util.TraceLine({
-				start = self:GetPos() + Vector(0, 0, -100),
-				endpos = self.Enemy:GetPos() + Vector(0, 0, self.Enemy:OBBCenter().z),
-				filter = self
-			})
-
-			if tr.Entity == NULL then
-				self.Alerted = false
-			elseif tr.Entity == self.Enemy or (IsValid(tr.Entity) and tr.Entity:IsVehicle() and tr.Entity:GetDriver() == self.Enemy) then
-				self.AlertedCurTime = CurTime() + 5
-			elseif self.AlertedCurTimeEnd == -1 then
-				self.AlertedCurTimeEnd = CurTime() + 10
-			elseif self.AlertedCurTimeEnd < CurTime() then
-				self.AlertedCurTimeEnd = -1
-				self.Alerted = false
-			end
-		elseif not self.Alerted then
-			if not self.PequodBack then self:FindEnemyDan() end
-		end
+		self:UpdateEnemy()
 
 		if self.PlayerHelpSoundPlay and self.PlayerHelpID ~= NULL and self:GetPos():Distance(self.PlayerHelpID:GetPos()) <= 2000 then
 			self.pequod_marker:Play()
@@ -446,6 +430,19 @@ function ENT:SelectSchedule()
 			end
 		end
 	end
+end
+
+function ENT:IsActorHostile(actor)
+	local function hostileTo(ply)
+		if not actor:HasEnemy(ply) then return false end
+		local body = actor.GetBody and actor:GetBody()
+		return not body or (body:GetEnemy() == ply and body:GetDisposition(ply) == D_HT)
+	end
+	if IsValid(self.PlayerHelpID) then return hostileTo(self.PlayerHelpID) end
+	for _, ply in ipairs(player.GetAll()) do
+		if hostileTo(ply) then return true end
+	end
+	return false
 end
 
 function ENT:KilledDan()

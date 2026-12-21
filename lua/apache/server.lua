@@ -1,5 +1,3 @@
-local ignorePlayers = GetConVar('ai_ignoreplayers')
-
 function ENT:StartRotorLoop()
 	self.LoopSound = CreateSound(self, Sound('npc/attack_helicopter/aheli_rotor_loop1.wav'))
 	if not self.LoopSound then return end
@@ -7,111 +5,203 @@ function ENT:StartRotorLoop()
 	self.LoopSound:PlayEx(1, 100)
 end
 
-function ENT:CanTarget(ent)
-	if not IsValid(ent) or ent == self or not isfunction(ent.Health) or ent:Health() <= 0 then
-		return false
-	end
+-- The police actor can change combat enemies between updates of ConstTarget.
+function ENT:AssignedTarget()
+	local actor = self.GetActor and self:GetActor()
+	if not actor then return self.ConstTarget end
 
-	local class = ent:GetClass()
-	if class == self:GetClass() then return false end
-
-	if ent:IsPlayer() then
-		if self.Friendly or not ent:Alive() or (ignorePlayers and ignorePlayers:GetFloat() ~= 0)
-			or table.HasValue(self.PlyWhiteUserGroup, ent:GetUserGroup())
-			or table.HasValue(self.PlyWhiteSteamID, ent:SteamID())
-			or table.HasValue(self.PlyWhiteTeam, ent:Team()) then
-			return false
+	local wanted = bgNPC and bgNPC.Modules and bgNPC.Modules.Get('wanted')
+	local level = actor:GetData().wanted_level
+	if wanted and level then
+		local playerTarget
+		for _, record in ipairs(wanted:GetAllWanted()) do
+			local target = record.target
+			if record.level >= level and IsValid(target) and target:IsPlayer()
+				and target:Alive() and not actor:HasTeam(target) then
+				if target == self.Enemy then return target end
+				if not playerTarget or target == self.ConstTarget then playerTarget = target end
+			end
 		end
-	elseif self.NPCWhiteList and table.HasValue(self.NPCWhiteList, class) then
-		return false
+		if playerTarget then return playerTarget end
 	end
 
-	if self.ConstOnly then
-		if ent ~= self.ConstTarget then return false end
-
-		local actor = self.GetActor and self:GetActor()
-		return not actor or (not actor:HasTeam(ent) and actor:HasEnemy(ent))
+	local enemy = actor:GetEnemy()
+	if IsValid(enemy) then return enemy end
+	local target = self.ConstTarget
+	if IsValid(target) and not actor:HasTeam(target) and (not wanted or wanted:HasWanted(target)) then
+		return target
 	end
+end
 
-	if ent:IsPlayer() then return true end
+function ENT:ResetEnemy()
+	local firstPlayer = self.Friendly and player.GetAll()[1]
+	if self.Friendly and not firstPlayer then return end
 
-	local actor = ent.GetActor and ent:GetActor()
-	if actor then
-		if not self.Friendly then return actor:HasEnemy(self) end
-	elseif class == 'npc_apache_scp_sb' or class == 'npc_apache_scp_sb_friend' then
-		return true
-	elseif ent:IsNPC() and ent:Disposition(self) == D_HT then
-		return true
-	end
-
-	if not self.Friendly then return false end
-	local function HostileTo(ply)
-		if actor then
-			if not actor:HasEnemy(ply) then return false end
-			local body = actor.GetBody and actor:GetBody()
-			return not body or (body:GetEnemy() == ply and body:GetDisposition(ply) == D_HT)
+	for _, npc in pairs(ents.FindByClass('npc_*')) do
+		-- Background Citizens owns its actors' relationships.
+		if npc:GetClass() ~= self:GetClass() and npc:IsNPC() and not (npc.GetActor and npc:GetActor()) then
+			local disposition
+			if self.Friendly then
+				disposition = npc:Disposition(firstPlayer)
+			else
+				disposition = table.HasValue(self.NPCWhiteList, npc:GetClass()) and D_LI or D_HT
+			end
+			if disposition == D_HT or disposition == D_LI then
+				npc:AddEntityRelationship(self, disposition, 100)
+			end
 		end
-		return ent:IsNPC() and ent:Disposition(ply) == D_HT
 	end
+end
 
-	if IsValid(self.PlayerHelpID) then
-		return HostileTo(self.PlayerHelpID)
+local function IsEnemy(heli, candidate)
+	if candidate:IsNPC() then
+		local actor = candidate.GetActor and candidate:GetActor()
+		if actor then return heli:IsActorHostile(actor) end
+		return candidate:Disposition(heli) == D_HT
 	end
-
-	for _, ply in ipairs(player.GetAll()) do
-		if HostileTo(ply) then return true end
-	end
-
-	return false
+	return not heli.Friendly and candidate:IsPlayer() and candidate:Alive()
+		and GetConVarNumber('ai_ignoreplayers') == 0
+		and not table.HasValue(heli.PlyWhiteUserGroup, candidate:GetUserGroup())
+		and not table.HasValue(heli.PlyWhiteSteamID, candidate:SteamID())
+		and not table.HasValue(heli.PlyWhiteTeam, candidate:Team())
 end
 
 function ENT:FindEnemyDan()
-	local target = self.ConstTarget
-	if not self.ConstOnly then
-		target = NULL
-		local nearest = math.huge
-		local origin = self:GetPos()
-		for _, candidate in ipairs(ents.FindInSphere(origin, self.FindEnemyRadius)) do
-			local distance = origin:DistToSqr(candidate:GetPos())
-			if distance < nearest and self:CanTarget(candidate) then
-				local trace = util.TraceLine({
-					start = origin + Vector(0, 0, -100),
-					endpos = candidate:WorldSpaceCenter(),
-					filter = self
-				})
+	if not self.Friendly and self.ConstOnly then
+		local target = self:AssignedTarget()
+		self.Alerted = IsValid(target)
+		self.Enemy = self.Alerted and target or NULL
+		if self.Alerted then return target end
+		return
+	end
 
-				local hit = trace.Entity
-				if not trace.Hit or hit == candidate
-					or (IsValid(hit) and hit:IsVehicle() and hit:GetDriver() == candidate) then
-					target = candidate
-					nearest = distance
+	local opposite = self.Friendly and 'npc_apache_scp_sb' or 'npc_apache_scp_sb_friend'
+	local origin = self:GetPos()
+	local target, nearest = NULL, math.huge
+	for _, candidate in pairs(ents.FindInSphere(origin, self.FindEnemyRadius)) do
+		if IsValid(candidate) and candidate:GetClass() ~= self:GetClass() then
+			if not self.Friendly and candidate:IsVehicle() then
+				local driver = candidate:GetDriver()
+				if IsValid(driver) and driver:IsPlayer() and driver:Alive() then
+					self.Enemy = driver
+					self.Alerted = true
+					return true
+				end
+			end
+			if candidate:GetClass() == opposite then
+				self.Enemy = candidate
+				self.Alerted = true
+				return true
+			end
+			if IsEnemy(self, candidate) then
+				local trace = util.TraceLine({
+					start = origin - Vector(0, 0, 100),
+					endpos = candidate:GetPos() + Vector(0, 0, candidate:OBBCenter().z),
+					filter = function(ent)
+						if self.Friendly then
+							if not ent:IsNPC() or ent:GetClass() == self:GetClass() then return end
+						elseif not ent:IsNPC() and not (ent:IsPlayer() and ent:Alive()) then
+							return
+						end
+						self.Alerted = true
+						return true
+					end
+				})
+				if IsValid(trace.Entity) then
+					local distance = origin:Distance(candidate:GetPos())
+					if distance < nearest then
+						target, nearest = candidate, distance
+					end
 				end
 			end
 		end
 	end
+	self.Enemy = target
+end
 
-	self.Enemy = self:CanTarget(target) and target or NULL
-	self.Alerted = IsValid(self.Enemy)
+function ENT:UpdateEnemy()
+	if not self.Friendly and self.ConstOnly and self.GetActor and self:GetActor() then
+		self:FindEnemyDan()
+	elseif self.Alerted and self.AlertedCurTime < CurTime() then
+		local trace = util.TraceLine({
+			start = self:GetPos() - Vector(0, 0, 100),
+			endpos = self.Enemy:GetPos() + Vector(0, 0, self.Enemy:OBBCenter().z),
+			filter = function(ent)
+				if not IsValid(ent) or ent:GetClass() == self:GetClass() then return end
+				if ent:IsVehicle() then
+					if not IsValid(ent:GetDriver()) then return end
+					self.Enemy = ent:GetDriver()
+					return true
+				end
+				return ent:IsNPC() or (not self.Friendly and ent:IsPlayer() and ent:Alive())
+			end
+		})
+		if trace.Entity == NULL then
+			self.Alerted = false
+		elseif trace.Entity == self.Enemy then
+			self.AlertedCurTime = CurTime() + 5
+		elseif self.AlertedCurTimeEnd == -1 then
+			self.AlertedCurTimeEnd = CurTime() + 10
+		elseif self.AlertedCurTimeEnd < CurTime() then
+			self.AlertedCurTimeEnd = -1
+			self.Alerted = false
+		end
+	elseif not self.Alerted and not self.PequodBack then
+		self:ResetEnemy()
+		self:FindEnemyDan()
+	end
 end
 
 local function ProtectedFromShot(heli, ent)
-	return IsValid(ent) and (ent:IsPlayer() or ent:IsNPC() or ent:IsNextBot())
-		and (not IsValid(heli) or not heli:CanTarget(ent))
-end
-
-function ENT:FilterShot(trace)
-	if ProtectedFromShot(self, trace.Entity) then
-		return { damage = false }
+	if not IsValid(heli) or not IsValid(ent) then return false end
+	if heli.ConstOnly and heli.GetActor and heli:GetActor() then
+		return ent ~= heli.Enemy and (ent:IsPlayer() or ent:IsNPC() or ent:IsNextBot())
 	end
+	local actor = ent.GetActor and ent:GetActor()
+	return actor and ent ~= heli.Enemy and not actor:HasEnemy(heli)
 end
 
 hook.Add('EntityTakeDamage', 'ApacheProtectNonTargets', function(ent, damage)
 	local rocket = damage:GetInflictor()
-
 	if IsValid(rocket) and rocket.ApacheLauncher and ProtectedFromShot(rocket.ApacheLauncher, ent) then
 		return true
 	end
 end)
+
+function ENT:CheckFlightClearance()
+	if self.dead or self.PequodDown or self:IsPlayerHolding() then return end
+	local phys = self:GetPhysicsObject()
+	if not IsValid(phys) or not phys:IsMotionEnabled() then return end
+	local velocity = phys:GetVelocity()
+
+	-- Sweep the fuselage along actual travel, including sideways drift.
+	local pos = self:GetPos()
+	local obstacle = util.TraceHull({
+		start = pos,
+		endpos = pos + velocity * 0.1,
+		mins = Vector(-220, -220, -160),
+		maxs = Vector(220, 220, 110),
+		filter = self,
+		mask = MASK_SOLID_BRUSHONLY
+	})
+	if obstacle.StartSolid then
+		-- The clearance hull can overlap a nearby wall after spawning or a physgun drop.
+		obstacle = util.TraceLine({
+			start = pos,
+			endpos = pos + velocity * 0.1 + velocity:GetNormalized() * 220,
+			filter = self,
+			mask = MASK_SOLID_BRUSHONLY
+		})
+	end
+	if obstacle.Hit and not obstacle.StartSolid then
+		local normal = obstacle.HitNormal
+		local approach = velocity:Dot(normal)
+		if approach < 0 then
+			velocity = velocity - normal * approach
+			phys:SetVelocity(velocity)
+		end
+	end
+end
 
 function ENT:Touch(ent)
 	if ent:GetClass() == 'npc_grenade_rocket' then
@@ -141,7 +231,12 @@ function ENT:StartCrashDescent(spinIncrease)
 			timer.Remove(timerName)
 			return
 		end
-		if hit or not IsValid(phys) then
+		local ground = util.TraceLine({
+			start = self:GetPos() - Vector(0, 0, 100),
+			endpos = self:GetPos() - Vector(0, 0, 160),
+			filter = self
+		})
+		if hit or ground.Hit or not IsValid(phys) then
 			timer.Remove(timerName)
 			self:BreakableCopter()
 			return
@@ -349,20 +444,18 @@ function ENT:FireApacheCannon(direction)
 	bullet.Tracer = 1
 	bullet.Spread = Vector(12 / 90, 12 / 90, 0)
 	bullet.Dir = direction
-	bullet.Callback = function(_, trace) return self:FilterShot(trace) end
+	bullet.Callback = function(_, trace)
+		if ProtectedFromShot(self, trace.Entity) then return { damage = false } end
+	end
 	self:FireBullets(bullet)
 	self:EmitSound('apache/fire.wav', 500, 100)
 end
 
 function ENT:TurnApacheTowardYaw(yawDifference)
-	if yawDifference >= -0.5 and yawDifference <= 0.5 then
-		local phy = self:GetPhysicsObject()
-		if phy:IsValid() then phy:AddAngleVelocity(Vector(0, 0, 0)) end
-	elseif yawDifference > 5 then
-		local phy = self:GetPhysicsObject()
-		if phy:IsValid() then phy:AddAngleVelocity(Vector(0, 0, 5)) end
-	elseif yawDifference < -5 then
-		local phy = self:GetPhysicsObject()
-		if phy:IsValid() then phy:AddAngleVelocity(Vector(0, 0, -5)) end
-	end
+	local phys = self:GetPhysicsObject()
+	if not phys:IsValid() then return end
+
+	-- Brake the existing spin as the nose approaches the target.
+	local rate = math.Clamp(yawDifference * 3, -60, 60)
+	phys:AddAngleVelocity(Vector(0, 0, rate - phys:GetAngleVelocity().z))
 end
