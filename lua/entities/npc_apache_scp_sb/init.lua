@@ -1,6 +1,7 @@
 AddCSLuaFile( "cl_init.lua" )
 AddCSLuaFile( "shared.lua" )
 include('shared.lua')
+include('apache/server.lua')
 
 ENT.Alerted     		= false
 ENT.AlertedCurTime		= 0
@@ -62,12 +63,14 @@ ENT.PlyWhiteTeam 		= {
 
 function ENT:Initialize()
 	self:SetModel( "models/usmcapachelicopter.mdl" )		
-	self.Entity:PhysicsInit( SOLID_VPHYSICS )   
-	self.Entity:SetMoveType( MOVETYPE_VPHYSICS )   	
-	self.Entity:SetSolid( SOLID_VPHYSICS )  
+	self:PhysicsInit(SOLID_VPHYSICS)
+	self:SetMoveType(MOVETYPE_VPHYSICS)
+	self:SetSolid(SOLID_VPHYSICS)
 	self:CapabilitiesAdd( CAP_MOVE_FLY )
 	self:SetPos(self:GetPos() + Vector(0, 0, 150))
 
+	self.StartHealth = self.StartHealth / 2
+	self:SetMaxHealth(self.StartHealth)
 	self:SetHealth(self.StartHealth)
 	self.Enemy = NULL
 	self.LoopSound = CreateSound(self, Sound("npc/attack_helicopter/aheli_rotor_loop1.wav"))
@@ -104,13 +107,9 @@ function ENT:OnTakeDamage(dmg)
 		return
 	end
 
-	if attacker:GetClass() ~= self:GetClass() and math.random(0, 100) <= 90 and (dmg:IsExplosionDamage() or dmg:GetDamageType() == DMG_BURN) then
+	if self:CanTarget(attacker) and math.random(0, 100) <= 90 and (dmg:IsExplosionDamage() or dmg:GetDamageType() == DMG_BURN) then
 		self.Alerted = true
-		if (attacker:IsPlayer() and GetConVarNumber("ai_ignoreplayers") == 0) then
-			self.Enemy = attacker
-		elseif (not attacker:IsPlayer()) then
-			self.Enemy = attacker
-		end
+		self.Enemy = attacker
 	end
 
 	if (self:Health() <= self.StartHealth/2) then
@@ -245,14 +244,14 @@ end
 
 function ENT:Think()
 	if self.dead then return end
+	-- Legacy Background Citizens can switch the actor to an NPC bounding box after spawn.
+	if self.ConstOnly and self:GetSolid() == SOLID_BBOX then
+		self:SetSolid(SOLID_VPHYSICS)
+	end
 	if self:Health() > 0 and GetConVarNumber("ai_disabled") == 0 then
-		if self.Enemy:IsValid() == false then
-			self.Enemy = NULL
-			self.Alerted = false
-		elseif self.Enemy:Health(health) <= 0 then
-			self.Enemy = NULL
-			self.Alerted = false
-		elseif self.Enemy == self then
+		if self.ConstOnly then
+			self:FindEnemyDan()
+		elseif not self:CanTarget(self.Enemy) then
 			self.Enemy = NULL
 			self.Alerted = false
 		end
@@ -296,23 +295,12 @@ function ENT:Think()
 			local tr = util.TraceLine( {
 				start = self:GetPos() + Vector(0, 0, -100),
 				endpos = self.Enemy:GetPos() + Vector(0, 0, self.Enemy:OBBCenter().z),
-				filter = function( ent ) 
-					if (IsValid(ent) and ent:GetClass() ~= "npc_apache_scp_sb") then
-						if (ent:IsVehicle()) then
-							if (IsValid(ent:GetDriver())) then
-								self.Enemy = ent:GetDriver()
-								return true
-							end
-						elseif ((ent:IsPlayer() and ent:Alive()) or ent:IsNPC()) then 
-							return true
-						end
-					end
-				end
+				filter = self
 			} )
 
 			if (tr.Entity == NULL) then
 				self.Alerted = false
-			elseif (tr.Entity == self.Enemy) then
+			elseif (tr.Entity == self.Enemy or (IsValid(tr.Entity) and tr.Entity:IsVehicle() and tr.Entity:GetDriver() == self.Enemy)) then
 				self.AlertedCurTime = CurTime() + 5
 			elseif (self.AlertedCurTimeEnd == -1) then
 				self.AlertedCurTimeEnd = CurTime() + 10
@@ -321,7 +309,6 @@ function ENT:Think()
 				self.Alerted = false
 			end
 		elseif(not self.Alerted) then
-			self:ResetEnemy()
 			self:FindEnemyDan()
 		end
 
@@ -369,6 +356,7 @@ function ENT:Think()
 				bullet.Tracer		= 1
 				bullet.Spread		= Vector( 12 / 90, 12 / 90, 0 )
 				bullet.Dir 			= shoot_vector
+				bullet.Callback = function(_, trace) return self:FilterShot(trace) end
 				self:FireBullets( bullet )
 				self:EmitSound("apache/fire.wav",500,100)
 				
@@ -384,6 +372,7 @@ function ENT:Think()
 				local shoot_vector = wantedvector
 				shoot_vector:Normalize()
 				local rocket = ents.Create("proj_dan_heli_shot_scp_sb_fg")
+				rocket.ApacheLauncher = self
 				if self.rocket_toggle == true then
 					rocket:SetPos(self:LocalToWorld(Vector(150,40,-20)))
 					self.rocket_toggle = false
@@ -622,71 +611,6 @@ if self:Health() > 0 and self.cooldown == false then
 		end
 	end
 end
-end
-
-function ENT:FindEnemyDan()
-	if self.ConstOnly then
-		if IsValid( self.ConstTarget ) then
-			self.Enemy = self.ConstTarget
-			self.Alerted = true
-			return self.ConstTarget
-		end
-		self.Enemy = NULL
-		return
-	end
-
-	local objects = ents.FindInSphere(self:GetPos(), self.FindEnemyRadius)
-	local Target = NULL
-	local odlDist = nil
-	local isTarget = false
-
-	for k,v in pairs(objects) do
-		if (v:GetClass() ~= self:GetClass()) and v ~= self then
-			if (v:IsVehicle()) then
-				if (IsValid(v:GetDriver()) and v:GetDriver():IsPlayer() and v:GetDriver():Alive()) then
-					self.Enemy = v:GetDriver()
-					self.Alerted = true
-					return true
-				end
-			end
-			if (IsValid(v) and v:GetClass() == "npc_apache_scp_sb_friend") then
-				self.Enemy = v
-				self.Alerted = true
-				return true
-			end
-			if (IsValid(v) and v:IsNPC() and v:Disposition(self) == D_HT) or (IsValid(v) and v:IsPlayer() and v:Alive() and GetConVarNumber("ai_ignoreplayers") == 0 and not table.HasValue(self.PlyWhiteUserGroup, v:GetUserGroup()) and not table.HasValue(self.PlyWhiteSteamID, v:SteamID())) and not table.HasValue(self.PlyWhiteTeam, v:Team()) then
-				local tr = util.TraceLine( {
-					start = self:GetPos() + Vector(0, 0, -100),
-					endpos = v:GetPos() + Vector(0, 0, v:OBBCenter().z),
-					filter = function( ent ) 
-						if ( IsValid(ent) and ent:GetClass() ~= "npc_apache_scp_sb" and (ent:IsPlayer() and ent:Alive()) or ent:IsNPC()) then 
-							self.Alerted = true
-							return true
-						end
-					end
-				} )
-
-				if (IsValid(tr.Entity)) then
-					if (odlDist == nil) then
-						Target = v
-						odlDist = self:GetPos():Distance(v:GetPos()) 
-					elseif (self:GetPos():Distance(v:GetPos()) < odlDist) then
-						Target = v
-						odlDist = self:GetPos():Distance(v:GetPos()) 
-					end
-					isTarget = true
-				end
-			end
-		end
-	end
-
-	if (not isTarget) then
-		self.Enemy = NULL
-	elseif (Target ~= NULL) then
-		self.Enemy = Target
-	else
-		self.Enemy = NULL
-	end
 end
 
 function ENT:CreateSmoke()
@@ -940,18 +864,6 @@ function ENT:BreakableCopter()
 		util.Effect("ThumperDust",blargity)
 		self:StopSound("npc/attack_helicopter/aheli_rotor_loop1.wav")
 		self:Remove()
-end
-
-function ENT:ResetEnemy()
-	local enttable = ents.FindByClass("npc_*")
-
-	for _, x in pairs(enttable) do
-		if (x:GetClass() ~= self:GetClass() and x:IsNPC() and not table.HasValue(self.NPCWhiteList, x:GetClass())) then
-			x:AddEntityRelationship( self, D_HT, 100 )
-		elseif (x:GetClass() ~= self:GetClass() and x:IsNPC() and table.HasValue(self.NPCWhiteList, x:GetClass())) then
-			x:AddEntityRelationship( self, D_LI, 100 )
-		end
-	end
 end
 
 function ENT:StopSounds()
