@@ -2,6 +2,7 @@ local ignorePlayers = GetConVar('ai_ignoreplayers')
 
 function ENT:StartRotorLoop()
 	self.LoopSound = CreateSound(self, Sound('npc/attack_helicopter/aheli_rotor_loop1.wav'))
+	if not self.LoopSound then return end
 	self.LoopSound:SetSoundLevel(85)
 	self.LoopSound:PlayEx(1, 100)
 end
@@ -204,7 +205,7 @@ function ENT:BreakableCopter()
 	end
 
 	self:StopSounds()
-	if self.warningSound:IsPlaying() then self.warningSound:Stop() end
+	if self.warningSound and self.warningSound:IsPlaying() then self.warningSound:Stop() end
 	local body = ents.Create('prop_physics')
 	body:SetModel('models/apgb/helicopter_brokenpiece_06_body.mdl')
 	body:SetPos(self:GetPos())
@@ -312,7 +313,7 @@ function ENT:BreakableCopter()
 	crashEffect:SetStart(self:GetPos())
 	crashEffect:SetOrigin(self:GetPos())
 	crashEffect:SetScale(500)
-	self.LoopSound:Stop()
+	if self.LoopSound then self.LoopSound:Stop() end
 	util.Effect('HelicopterMegaBomb', crashEffect)
 	util.Effect('ThumperDust', crashEffect)
 	self:StopSound('npc/attack_helicopter/aheli_rotor_loop1.wav')

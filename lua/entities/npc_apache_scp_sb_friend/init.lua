@@ -472,16 +472,16 @@ function ENT:KilledDan()
 end
 
 function ENT:StopSounds()
-	self.pequod_pequod_down_1:Stop()
-	self.pequod_pequod_down_2:Stop()
-	self.pequod_target_shoot:Stop()
-	self.pequod_this_is_pequod_1:Stop()
-	self.pequod_this_is_pequod_2:Stop()
-	self.pequod_back:Stop()
-	self.pequod_down_sound:Stop()
-	self.pequod_marker:Stop()
-	self.LoopSound:Stop()
-	self.warningSound:Stop()
+	if self.pequod_pequod_down_1 then self.pequod_pequod_down_1:Stop() end
+	if self.pequod_pequod_down_2 then self.pequod_pequod_down_2:Stop() end
+	if self.pequod_target_shoot then self.pequod_target_shoot:Stop() end
+	if self.pequod_this_is_pequod_1 then self.pequod_this_is_pequod_1:Stop() end
+	if self.pequod_this_is_pequod_2 then self.pequod_this_is_pequod_2:Stop() end
+	if self.pequod_back then self.pequod_back:Stop() end
+	if self.pequod_down_sound then self.pequod_down_sound:Stop() end
+	if self.pequod_marker then self.pequod_marker:Stop() end
+	if self.LoopSound then self.LoopSound:Stop() end
+	if self.warningSound then self.warningSound:Stop() end
 end
 
 function ENT:OnRemove()

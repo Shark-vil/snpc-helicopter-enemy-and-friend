@@ -460,9 +460,8 @@ end
 
 function ENT:OnRemove()
 	self:StopSound('npc/attack_helicopter/aheli_rotor_loop1.wav')
-	self.LoopSound:Stop()
-	self.warningSound:Stop()
+	if self.LoopSound then self.LoopSound:Stop() end
+	if self.warningSound then self.warningSound:Stop() end
 	if self.Smoke then self.Smoke:Remove() end
 	self:StopSounds()
-	if self.warningSound:IsPlaying() then self.warningSound:Stop() end
 end
